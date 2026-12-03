@@ -5,13 +5,15 @@ import plotly.express as px
 import streamlit as st
 
 st.set_page_config(
-    page_title="Аналитика продаж (очищенные данные)",
+    page_title="Аналитика продаж и сегментация",
     layout="wide",
 )
 
 CLEAN_SALES_PATH = Path("data/clean/sales.csv")
 RAW_FALLBACK_PATH = Path("data/sales_100k.csv")
 REPORT_PATH = Path("data/clean/cleaning_report.json")
+SEGMENTS_PATH = Path("data/clean/customer_segments.csv")
+SEGMENT_RULES_PATH = Path("data/clean/segment_rules.csv")
 
 
 @st.cache_data
@@ -19,6 +21,10 @@ def load_sales() -> tuple[pd.DataFrame, str]:
     src = CLEAN_SALES_PATH if CLEAN_SALES_PATH.exists() else RAW_FALLBACK_PATH
     df = pd.read_csv(src, parse_dates=["date"])
     df["revenue"] = df["price"] * df["quantity"]
+    if SEGMENTS_PATH.exists():
+        seg_map = pd.read_csv(SEGMENTS_PATH, usecols=["customer_id", "segment"])
+        df = df.merge(seg_map, on="customer_id", how="left")
+        df["segment"] = df["segment"].fillna("Без оплат")
     return df, str(src)
 
 
@@ -30,11 +36,30 @@ def load_cleaning_report() -> dict | None:
     return None
 
 
+@st.cache_data
+def load_customer_segments() -> pd.DataFrame | None:
+    if SEGMENTS_PATH.exists():
+        return pd.read_csv(SEGMENTS_PATH)
+    return None
+
+
+@st.cache_data
+def load_segment_rules() -> pd.DataFrame | None:
+    if SEGMENT_RULES_PATH.exists():
+        return pd.read_csv(SEGMENT_RULES_PATH)
+    return None
+
+
 sales, data_source = load_sales()
 report = load_cleaning_report()
+customer_segments = load_customer_segments()
+segment_rules = load_segment_rules()
 
 st.title("Аналитика продаж интернет-магазина")
-st.caption(f"Источник данных: `{data_source}`. Все агрегаты выручки строятся по статусу `paid` без отображения персональных данных.")
+st.caption(
+    f"Источник данных: `{data_source}`. Все агрегаты выручки строятся по статусу `paid`, "
+    "сегменты загружаются из предрасчитанного файла `customer_segments.csv` без отображения личных данных."
+)
 
 # Блок качества данных: доля отклонённых строк и ссылка на обезличенный отчёт
 if report is not None:
@@ -58,6 +83,8 @@ if report is not None:
 min_date = sales["date"].min().date()
 max_date = sales["date"].max().date()
 categories = sorted(sales["category"].unique())
+has_segments = "segment" in sales.columns
+segments_list = sorted(sales["segment"].unique()) if has_segments else []
 
 with st.sidebar:
     st.header("Фильтры")
@@ -72,6 +99,15 @@ with st.sidebar:
         options=categories,
         default=categories,
     )
+    if has_segments:
+        selected_segments = st.multiselect(
+            "Выберите сегменты клиентов",
+            options=segments_list,
+            default=segments_list,
+            help="Сегменты загружены из data/clean/customer_segments.csv (результат segment.py).",
+        )
+    else:
+        selected_segments = []
 
 if isinstance(date_range, (list, tuple)):
     if len(date_range) == 2:
@@ -88,6 +124,9 @@ mask = (
     & (sales["date"].dt.date <= end_date)
     & (sales["category"].isin(selected_categories))
 )
+if has_segments:
+    mask = mask & (sales["segment"].isin(selected_segments))
+
 filtered = sales.loc[mask]
 paid = filtered.loc[filtered["status"].eq("paid")]
 
@@ -101,7 +140,7 @@ if filtered.empty:
     col4.metric("Доля возвратов", "0.00%")
     col5.metric("Общая выручка (paid)", "0")
     col6.metric("Средний чек (paid)", "0")
-    st.info("Нет данных для выбранного периода и категорий. Измените параметры фильтрации.")
+    st.info("Нет данных для выбранного периода, категорий и сегментов. Измените параметры фильтрации.")
 else:
     return_share = filtered["status"].eq("returned").mean()
     total_revenue = paid["revenue"].sum()
@@ -188,6 +227,47 @@ else:
         preview_cols = [c for c in filtered.columns if c != "customer_id"]
         st.subheader("Предпросмотр очищенных продаж (первые 500 строк, без customer_id)")
         st.dataframe(filtered[preview_cols].head(500), use_container_width=True, hide_index=True)
+
+# Раздел RFM-сегментации (использует предрасчитанные файлы без повторного подсчёта вручную)
+if customer_segments is not None:
+    st.divider()
+    st.subheader("RFM-сегментация клиентов")
+    seg_filtered = customer_segments[customer_segments["segment"].isin(selected_segments)]
+    if seg_filtered.empty:
+        st.info("Нет клиентов в выбранных сегментах.")
+    else:
+        seg_col1, seg_col2 = st.columns(2)
+        with seg_col1:
+            seg_agg = (
+                seg_filtered.groupby("segment", as_index=False)
+                .agg(customers=("segment", "size"), revenue=("monetary", "sum"))
+                .sort_values("revenue", ascending=False)
+            )
+            fig_seg = px.bar(
+                seg_agg,
+                x="segment",
+                y="revenue",
+                text="customers",
+                title="Выручка и число клиентов по сегментам",
+                labels={"segment": "Сегмент", "revenue": "Выручка (Monetary)", "customers": "Клиентов"},
+            )
+            st.plotly_chart(fig_seg, use_container_width=True)
+
+        with seg_col2:
+            fig_rm = px.scatter(
+                seg_filtered,
+                x="recency",
+                y="monetary",
+                color="segment",
+                opacity=0.45,
+                title="Recency — Monetary по выбранным сегментам",
+                labels={"recency": "Recency (дней)", "monetary": "Monetary (выручка)", "segment": "Сегмент"},
+            )
+            st.plotly_chart(fig_rm, use_container_width=True)
+
+    if segment_rules is not None:
+        with st.expander("Таблица правил сегментации"):
+            st.dataframe(segment_rules, use_container_width=True, hide_index=True)
 
 st.divider()
 export_cols = [c for c in filtered.columns if c != "customer_id"]
