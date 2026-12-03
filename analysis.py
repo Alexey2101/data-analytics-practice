@@ -1,159 +1,125 @@
-import os
-import sqlite3
+from pathlib import Path
 import pandas as pd
 import matplotlib.pyplot as plt
 
+sales = pd.read_csv('data/sales_100k.csv', parse_dates=['date'])
+assert len(sales) == 100_000 and sales.sale_id.is_unique
 
-# Подключение к базе данных shop.db и загрузка таблицы sales
-conn = sqlite3.connect("shop.db")
-df = pd.read_sql_query("SELECT * FROM sales", conn)
-conn.close()
+# Проверка согласованности заказа и клиента/даты
+assert sales.groupby('order_id')['customer_id'].nunique().max() == 1
+assert sales.groupby('order_id')['date'].nunique().max() == 1
 
-# Расчёт выручки по каждой записи
-df["revenue"] = df["price"] * df["quantity"]
+paid = sales.loc[sales.status.eq('paid')].copy()
+paid['revenue'] = paid.price * paid.quantity
 
-# Папка для сохранения графиков
-charts_dir = "charts"
-os.makedirs(charts_dir, exist_ok=True)
+# Проверка исключения отменённых и возвращённых продаж
+assert paid['status'].eq('paid').all()
 
-
-# 1. Поиск пропусков
-print("=== 1. Проверка на пропуски ===")
-print(df.isna().sum())
-
-
-# 2. Поиск дубликатов
-print("\n=== 2. Проверка на дубликаты ===")
-print(df.duplicated().sum())
-
-columns = [
-    "product",
-    "category",
-    "price",
-    "quantity",
-    "sale_date"
-]
-
-print(df.duplicated(subset=columns).sum())
-
-# Совпадения не удаляем автоматически: одинаковые продажи могут быть настоящими
-# (например, разные покупатели могли купить один и тот же товар по той же цене и в том же количестве в один день).
-
-
-# 3. Среднее значение и медиана
-print("\n=== 3. Среднее значение и медиана ===")
-print("Средняя цена:", df["price"].mean())
-
-print("Медиана:", df["price"].median())
-
-
-# 4. Исследование выбросов
-print("\n=== 4. Исследование влияния выброса (15 000 000 тенге) ===")
-df_backup = df.copy()
-
-print("До добавления выброса:")
-print("Средняя цена:", df["price"].mean())
-print("Медиана:", df["price"].median())
-
-outlier_row = pd.DataFrame([{
-    "id": -1,
-    "product": "Тестовый выброс",
-    "category": "Тест",
-    "price": 15000000,
-    "quantity": 1,
-    "sale_date": df["sale_date"].iloc[0],
-    "revenue": 15000000
-}])
-df = pd.concat([df, outlier_row], ignore_index=True)
-
-print("\nПосле добавления выброса (15 000 000 тенге):")
-print("Средняя цена:", df["price"].mean())
-print("Медиана:", df["price"].median())
-
-# Удаляем только добавленную тестовую запись
-df = df[df["id"] != -1].reset_index(drop=True)
-print(f"\nТестовая запись удалена. Текущее число строк: {len(df)} (в резервной копии: {len(df_backup)})")
-
-
-# 5. Общие показатели и группировка по категориям
-print("\n=== 5. Общие показатели продаж ===")
-total_revenue = df["revenue"].sum()
-total_quantity = int(df["quantity"].sum())
-print(f"Общая выручка: {total_revenue:,.0f} тенге")
-print(f"Всего продано товаров: {total_quantity} шт.")
-
-print("\n=== 6. Группировка по категориям ===")
-by_category = (
-    df.groupby("category")[["quantity", "revenue"]]
-    .sum()
-    .sort_values("revenue", ascending=False)
+by_month = paid.groupby(pd.Grouper(key='date', freq='MS')).agg(
+    revenue=('revenue', 'sum'), rows=('sale_id', 'size')
 )
-print(by_category)
+assert by_month['revenue'].sum() == paid['revenue'].sum()
 
-plt.figure()
-by_category["revenue"].plot(kind="bar")
-plt.title("Выручка по категориям")
-plt.xlabel("Категория")
-plt.ylabel("Выручка, тенге")
-plt.xticks(rotation=30, ha="right")
-plt.tight_layout()
-plt.savefig(os.path.join(charts_dir, "category_revenue.png"), dpi=150)
-plt.show()
-plt.close()
+orders = paid.groupby('order_id', as_index=False).revenue.sum()
 
+print('Выручка:', paid.revenue.sum(), 'Средний чек:', orders.revenue.mean())
+print(by_month)
 
-# 7. Анализ продаж по датам и линейный график
-print("\n=== 7. Выручка по датам ===")
-df["sale_date"] = pd.to_datetime(df["sale_date"])
+# Основные сводные показатели
+return_share = sales['status'].eq('returned').mean()
+cancel_share = sales['status'].eq('cancelled').mean()
 
-daily = df.groupby("sale_date")["revenue"].sum()
-
-print(daily)
-
-plt.figure()
-daily.plot(
-    kind="line",
-    marker="o"
+print('\n=== Сводные показатели ===')
+print(f'Строк всего: {len(sales):,} (оплаченных: {len(paid):,})')
+print(f"Уникальных заказов всего: {sales['order_id'].nunique():,} (оплаченных: {paid['order_id'].nunique():,})")
+print(f"Уникальных клиентов всего: {sales['customer_id'].nunique():,} (оплаченных: {paid['customer_id'].nunique():,})")
+print(f'Доля возвратов: {return_share:.2%} | Доля отмен: {cancel_share:.2%}')
+print(f"Общая выручка (paid): {paid['revenue'].sum():,.0f}")
+print(f"Средний чек (paid): {orders['revenue'].mean():,.2f} | Медиана чека: {orders['revenue'].median():,.2f}")
+print(
+    'Перцентили чека (25%, 50%, 75%, 95%):',
+    orders['revenue'].quantile([0.25, 0.5, 0.75, 0.95]).round(2).to_dict(),
 )
 
-plt.title("Динамика продаж")
-plt.xlabel("Дата")
-plt.ylabel("Выручка, тенге")
+# Сравнение первых 3 месяцев (январь-март) и последних 3 месяцев (октябрь-декабрь)
+first_3 = by_month.iloc[:3]
+last_3 = by_month.iloc[-3:]
+first_rev = first_3['revenue'].sum()
+last_rev = last_3['revenue'].sum()
+diff_rev = last_rev - first_rev
+pct_diff = (diff_rev / first_rev) * 100
 
-plt.tight_layout()
-plt.savefig(os.path.join(charts_dir, "daily_revenue.png"), dpi=150)
-plt.show()
-plt.close()
+print('\n=== Сравнение первых 3 и последних 3 месяцев ===')
+print(f"Первые 3 месяца (Q1): выручка = {first_rev:,.0f}, строк = {first_3['rows'].sum():,}")
+print(f"Последние 3 месяца (Q4): выручка = {last_rev:,.0f}, строк = {last_3['rows'].sum():,}")
+print(f'Изменение Q4 к Q1: {diff_rev:+,.0f} ({pct_diff:+.2f}%)')
 
-
-# 8. День с максимальной и минимальной выручкой
-print("\n=== 8. Экстремумы выручки по дням ===")
-max_day = daily.idxmax()
-max_revenue = daily.max()
-min_day = daily.idxmin()
-min_revenue = daily.min()
-print(f"День с максимальной выручкой: {max_day.strftime('%Y-%m-%d')} ({max_revenue:,.0f} тенге)")
-print(f"День с минимальной выручкой: {min_day.strftime('%Y-%m-%d')} ({min_revenue:,.0f} тенге)")
-
-
-# 9. Количество проданных товаров по дням
-print("\n=== 9. Количество проданных товаров по дням ===")
-daily_quantity = df.groupby("sale_date")["quantity"].sum()
-print(daily_quantity)
-
-plt.figure()
-daily_quantity.plot(
-    kind="line",
-    marker="o"
+# Топ-10 товаров по выручке
+top10_products = (
+    paid.groupby(['product_id', 'category'], as_index=False)
+    .agg(revenue=('revenue', 'sum'), quantity=('quantity', 'sum'), rows=('sale_id', 'size'))
+    .sort_values('revenue', ascending=False)
+    .head(10)
 )
+print('\n=== Топ-10 товаров по выручке ===')
+print(top10_products.to_string(index=False))
 
-plt.title("Количество проданных товаров по дням")
-plt.xlabel("Дата")
-plt.ylabel("Количество, шт.")
+# Доли категорий
+cat_shares = (
+    paid.groupby('category', as_index=False)
+    .agg(revenue=('revenue', 'sum'), rows=('sale_id', 'size'))
+    .sort_values('revenue', ascending=False)
+)
+cat_shares['share_pct'] = cat_shares['revenue'] / paid['revenue'].sum() * 100
+print('\n=== Доли категорий ===')
+print(cat_shares.to_string(index=False))
 
+# Построение и сохранение графиков
+charts_dir = Path('charts')
+charts_dir.mkdir(exist_ok=True)
+
+# 1. Помесячная динамика
+plt.figure(figsize=(10, 4.5))
+plt.plot(by_month.index.strftime('%Y-%m'), by_month['revenue'], marker='o', linewidth=2)
+plt.title('Помесячная динамика выручки (2025)')
+plt.xlabel('Месяц')
+plt.ylabel('Выручка')
+plt.xticks(rotation=45)
+plt.grid(alpha=0.3)
 plt.tight_layout()
-plt.savefig(os.path.join(charts_dir, "daily_quantity.png"), dpi=150)
-plt.show()
+plt.savefig(charts_dir / 'monthly_revenue.png', dpi=150)
 plt.close()
 
-print(f"\nГрафики сохранены в папку '{charts_dir}/'.")
+# 2. Топ-10 товаров
+plt.figure(figsize=(9, 5))
+labels_top = [f"ID {pid} ({cat})" for pid, cat in zip(top10_products['product_id'], top10_products['category'])]
+plt.barh(labels_top[::-1], top10_products['revenue'][::-1])
+plt.title('Топ-10 товаров по выручке')
+plt.xlabel('Выручка')
+plt.ylabel('Товар')
+plt.tight_layout()
+plt.savefig(charts_dir / 'top10_products.png', dpi=150)
+plt.close()
+
+# 3. Доли категорий
+plt.figure(figsize=(6, 6))
+plt.pie(cat_shares['revenue'], labels=cat_shares['category'], autopct='%1.2f%%', startangle=90)
+plt.title('Доли категорий в выручке')
+plt.tight_layout()
+plt.savefig(charts_dir / 'category_shares.png', dpi=150)
+plt.close()
+
+# 4. Распределение чеков
+plt.figure(figsize=(9, 4.5))
+plt.hist(orders['revenue'], bins=50, edgecolor='white')
+plt.axvline(orders['revenue'].mean(), color='red', linestyle='--', label=f"Среднее: {orders['revenue'].mean():,.0f}")
+plt.axvline(orders['revenue'].median(), color='green', linestyle='-', label=f"Медиана: {orders['revenue'].median():,.0f}")
+plt.title('Распределение чеков заказов (paid)')
+plt.xlabel('Сумма чека')
+plt.ylabel('Количество заказов')
+plt.legend()
+plt.tight_layout()
+plt.savefig(charts_dir / 'order_check_distribution.png', dpi=150)
+plt.close()
+
+print(f'\nГрафики сохранены в папку {charts_dir}/')

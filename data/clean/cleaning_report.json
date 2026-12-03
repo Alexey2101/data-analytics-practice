@@ -1,0 +1,27 @@
+{
+  "input_rows": 100400,
+  "clean_rows": 97350,
+  "duplicate_rows": 400,
+  "quarantine_rows": 2650,
+  "rejected_rows": 3050,
+  "rejected_share": 0.030378,
+  "balance_check": true,
+  "quarantine_reasons": {
+    "invalid_date": 300,
+    "invalid_price": 250,
+    "missing_category": 150,
+    "missing_date": 300,
+    "missing_sale_id": 300,
+    "negative_price": 350,
+    "non_positive_quantity": 300,
+    "out_of_range_date": 350,
+    "unknown_status": 350
+  },
+  "duplicate_reasons": {
+    "duplicate_sale_id": 400
+  },
+  "custom_rule": {
+    "reason": "out_of_range_date",
+    "description": "Отклонение дат за пределами отчётного периода 2025-01-01 — 2025-12-31"
+  }
+}
