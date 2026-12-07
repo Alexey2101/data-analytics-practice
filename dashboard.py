@@ -87,6 +87,10 @@ has_segments = "segment" in sales.columns
 segments_list = sorted(sales["segment"].unique()) if has_segments else []
 
 with st.sidebar:
+    st.header("Навигация")
+    st.page_link("dashboard.py", label="Аналитика и сегментация", icon="📊")
+    st.page_link("pages/1_Прогноз_выручки.py", label="Прогноз выручки (1-day-ahead)", icon="📈")
+    st.divider()
     st.header("Фильтры")
     date_range = st.date_input(
         "Выберите период",

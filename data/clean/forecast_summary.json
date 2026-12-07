@@ -1,0 +1,28 @@
+{
+  "seed": 42,
+  "scenario": "1-day-ahead rolling forecast (ежедневное обновление фактическими данными, без многошагового прогноза всего месяца из одной точки)",
+  "daily_points": 365,
+  "train_start": "2025-01-01",
+  "train_end": "2025-12-01",
+  "train_days": 335,
+  "test_start": "2025-12-02",
+  "test_end": "2025-12-31",
+  "test_days": 30,
+  "mae": {
+    "baseline_shift7": 2852133.47,
+    "rolling_7": 2117336.29,
+    "rolling_14": 2068077.47
+  },
+  "improvement_rolling7_vs_baseline_pct": 25.76,
+  "improvement_rolling14_vs_rolling7_pct": 2.33,
+  "improvement_rolling14_vs_baseline_pct": 27.49,
+  "next_day": "2026-01-01",
+  "next_day_predictions": {
+    "baseline_shift7": 23019756.0,
+    "rolling_7": 22251180.14,
+    "rolling_14": 22999918.36
+  },
+  "selected_model_two": "rolling_7",
+  "selected_model_all": "rolling_14",
+  "synthetic_warning": "Данные синтетические (SEED=42, равномерное распределение дат по 2025 году): выраженная недельная и месячная сезонность отсутствует, поэтому сглаживание шума скользящим средним превосходит сезонный сдвиг на 7 дней, а прогноз отражает лишь средний уровень синтетического генератора."
+}
